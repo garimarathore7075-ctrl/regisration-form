@@ -1,12 +1,12 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
 from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
+from pydantic import BaseModel, Field, EmailStr
+from typing import List, Optional
 import uuid
 from datetime import datetime
 
@@ -35,10 +35,25 @@ class StatusCheck(BaseModel):
 class StatusCheckCreate(BaseModel):
     client_name: str
 
+class UserRegistration(BaseModel):
+    name: str
+    email: EmailStr
+    phone: str
+    age: int
+    createdAt: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
+
+class UserResponse(BaseModel):
+    id: str
+    name: str
+    email: str
+    phone: str
+    age: int
+    createdAt: str
+
 # Add your routes to the router instead of directly to app
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "Registration API is running"}
 
 @api_router.post("/status", response_model=StatusCheck)
 async def create_status_check(input: StatusCheckCreate):
@@ -51,6 +66,60 @@ async def create_status_check(input: StatusCheckCreate):
 async def get_status_checks():
     status_checks = await db.status_checks.find().to_list(1000)
     return [StatusCheck(**status_check) for status_check in status_checks]
+
+# Registration endpoints
+@api_router.post("/register", response_model=UserResponse)
+async def register_user(user: UserRegistration):
+    """
+    Register a new user and store in MongoDB
+    """
+    try:
+        # Check if email already exists
+        existing_user = await db.users.find_one({"email": user.email})
+        if existing_user:
+            raise HTTPException(status_code=400, detail="Email already registered")
+        
+        # Create user document
+        user_dict = user.dict()
+        user_dict["id"] = str(uuid.uuid4())
+        
+        # Insert into MongoDB
+        await db.users.insert_one(user_dict)
+        
+        return UserResponse(**user_dict)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error registering user: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to register user")
+
+@api_router.get("/users", response_model=List[UserResponse])
+async def get_all_users():
+    """
+    Get all registered users
+    """
+    try:
+        users = await db.users.find().to_list(1000)
+        return [UserResponse(**user) for user in users]
+    except Exception as e:
+        logger.error(f"Error fetching users: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to fetch users")
+
+@api_router.get("/users/{user_id}", response_model=UserResponse)
+async def get_user(user_id: str):
+    """
+    Get a specific user by ID
+    """
+    try:
+        user = await db.users.find_one({"id": user_id})
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        return UserResponse(**user)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching user: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to fetch user")
 
 # Include the router in the main app
 app.include_router(api_router)
