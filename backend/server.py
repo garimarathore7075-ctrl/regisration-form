@@ -45,7 +45,7 @@ class UserRegistration(BaseModel):
     name: str
     email: EmailStr
     phone: str
-    age: int
+    age: int = Field(..., ge=18, le=100, description="Age must be between 18 and 100")
     createdAt: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
 
 class UserResponse(BaseModel):
